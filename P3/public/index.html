@@ -5,125 +5,155 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Chat Web</title>
     <link rel="stylesheet" href="/styles.css">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
     <link rel="icon" href="/chat.ico" type="image/x-icon">
 </head>
 <body>
     <div class="chat-container">
-        <div class="chat-header">
+        <header class="chat-header">
             <i class="fas fa-comment-dots"></i>
             <span>Chat Web</span>
             <div id="online-users">Usuarios: 0</div>
-        </div>
+        </header>
 
-        <div id="nickname-container">
+        <section id="nickname-container">
             <label for="nickname">Ingresa tu nickname:</label>
-            <input type="text" id="nickname" placeholder="Tu nickname" autocomplete="off" />
-            <button onclick="setNickname()">Confirmar</button>
-        </div>
+            <input type="text" id="nickname" placeholder="Tu nickname" maxlength="20" autocomplete="off" />
+            <button id="join-btn" type="button">Confirmar</button>
+            <div id="nickname-error" style="color: #e74c3c; font-size: 0.85rem; margin-top: 5px;"></div>
+        </section>
 
-        <!-- Lista de usuarios conectados -->
-        <div id="user-list-container" style="display: none;">
+        <aside id="user-list-container" style="display: none;">
             <strong>Usuarios conectados:</strong>
             <ul id="user-list"></ul>
-        </div>
+        </aside>
 
-        <div id="chat" style="display: none;"></div>
+        <main id="chat" style="display: none;"></main>
         
-        <div class="input-container" style="display: none;">
-            <input id="message" placeholder="Escribe un mensaje..." autocomplete="off" />
-            <button onclick="sendMessage()">
+        <div id="typing-status"></div>
+
+        <footer class="input-container" style="display: none;">
+            <input id="message" placeholder="Escribe un mensaje o /help..." maxlength="500" autocomplete="off" />
+            <button id="send-btn" type="button">
                 <i class="fas fa-paper-plane"></i> Enviar
             </button>
-        </div>
-
-        <div id="typing-status"></div>
+        </footer>
     </div>
 
     <script src="/socket.io/socket.io.js"></script>
     <script>
         const socket = io();
-        const chat = document.getElementById('chat');
-        const input = document.getElementById('message');
+        const chatContainer = document.getElementById('chat');
+        const messageInput = document.getElementById('message');
         const nicknameInput = document.getElementById('nickname');
         const nicknameContainer = document.getElementById('nickname-container');
+        const nicknameError = document.getElementById('nickname-error');
         const typingStatus = document.getElementById('typing-status');
         const onlineUsersElement = document.getElementById('online-users');
         const userListElement = document.getElementById('user-list');
         const userListContainer = document.getElementById('user-list-container');
         const inputContainer = document.querySelector('.input-container');
-        let userNickname = '';
-        let typingTimeout;
+        const joinButton = document.getElementById('join-btn');
+        const sendButton = document.getElementById('send-btn');
 
-        function setNickname() {
+        let currentNickname = '';
+        let typingTimeout = null;
+        let isTyping = false;
+        const activeTypers = new Set();
+
+        function requestNickname() {
             const nickname = nicknameInput.value.trim();
-            if (nickname) {
-                socket.emit('setNickname', nickname);
-                userNickname = nickname;
-                nicknameContainer.style.display = 'none';
-                chat.style.display = 'block';
-                inputContainer.style.display = 'flex';
-                userListContainer.style.display = 'block';
-            } else {
-                alert('Por favor, ingresa un nickname.');
+            if (!nickname) {
+                nicknameError.textContent = 'Por favor, ingresa un nickname.';
+                return;
             }
+            nicknameError.textContent = '';
+            socket.emit('setNickname', nickname);
         }
 
         function sendMessage() {
-            const msg = input.value.trim();
-            if (msg) {
-                socket.emit('chatMessage', msg);
-                input.value = '';
-                input.focus();
+            const text = messageInput.value.trim();
+            if (!text) return;
+
+            socket.emit('chatMessage', text);
+            messageInput.value = '';
+            messageInput.focus();
+
+            if (isTyping) {
+                clearTimeout(typingTimeout);
+                isTyping = false;
                 socket.emit('stopTyping');
             }
         }
 
-        input.addEventListener('input', () => {
-            if (input.value.trim()) {
-                socket.emit('typing');
-                clearTimeout(typingTimeout);
-                typingTimeout = setTimeout(() => {
-                    socket.emit('stopTyping');
-                }, 2000);
-            } else {
-                socket.emit('stopTyping');
+        function updateTypingDisplay() {
+            if (activeTypers.size === 0) {
+                typingStatus.textContent = '';
+                return;
             }
+            const users = Array.from(activeTypers);
+            if (users.length === 1) {
+                typingStatus.textContent = `${users[0]} está escribiendo...`;
+            } else if (users.length === 2) {
+                typingStatus.textContent = `${users[0]} y ${users[1]} están escribiendo...`;
+            } else {
+                typingStatus.textContent = 'Varias personas están escribiendo...';
+            }
+        }
+
+        socket.on('nicknameAccepted', (nickname) => {
+            currentNickname = nickname;
+            nicknameContainer.style.display = 'none';
+            chatContainer.style.display = 'block';
+            inputContainer.style.display = 'flex';
+            userListContainer.style.display = 'block';
+            messageInput.focus();
         });
 
-        socket.on('message', (msg) => {
+        socket.on('nicknameError', (errorMessage) => {
+            nicknameError.textContent = errorMessage;
+        });
+
+        socket.on('message', (payload) => {
             const messageDiv = document.createElement('div');
             messageDiv.className = 'message';
 
-            if (msg.sender === userNickname) {
+            if (payload.type === 'system') {
+                messageDiv.classList.add('message-system');
+            } else if (payload.sender === currentNickname) {
                 messageDiv.classList.add('message-outgoing');
             } else {
                 messageDiv.classList.add('message-incoming');
                 const senderName = document.createElement('div');
-                senderName.textContent = msg.sender || 'Server';
+                senderName.textContent = payload.sender;
                 senderName.className = 'sender-name';
                 messageDiv.appendChild(senderName);
             }
 
             const messageText = document.createElement('div');
-            messageText.textContent = msg.text || msg;
+            messageText.textContent = payload.text;
+            messageText.style.whiteSpace = 'pre-wrap';
             messageDiv.appendChild(messageText);
 
-            chat.appendChild(messageDiv);
-            chat.scrollTop = chat.scrollHeight;
+            if (payload.timestamp) {
+                const timeSpan = document.createElement('span');
+                timeSpan.className = 'message-time';
+                timeSpan.textContent = payload.timestamp;
+                messageDiv.appendChild(timeSpan);
+            }
+
+            chatContainer.appendChild(messageDiv);
+            chatContainer.scrollTop = chatContainer.scrollHeight;
         });
 
         socket.on('userTyping', (nickname) => {
-            typingStatus.textContent = `${nickname} está escribiendo...`;
-            setTimeout(() => {
-                if (typingStatus.textContent === `${nickname} está escribiendo...`) {
-                    typingStatus.textContent = '';
-                }
-            }, 3000);
+            activeTypers.add(nickname);
+            updateTypingDisplay();
         });
 
-        socket.on('userStopTyping', () => {
-            typingStatus.textContent = '';
+        socket.on('userStopTyping', (nickname) => {
+            activeTypers.delete(nickname);
+            updateTypingDisplay();
         });
 
         socket.on('updateUsers', (count) => {
@@ -132,19 +162,49 @@
 
         socket.on('userList', (users) => {
             userListElement.innerHTML = '';
-            users.forEach(user => {
+            users.forEach((user) => {
                 const li = document.createElement('li');
-                li.textContent = user;
+                li.textContent = user === currentNickname ? `${user} (Tú)` : user;
                 userListElement.appendChild(li);
             });
         });
 
-        window.addEventListener('load', () => {
-            nicknameInput.focus();
+        socket.on('disconnect', () => {
+            activeTypers.clear();
+            updateTypingDisplay();
         });
 
-        input.addEventListener('keydown', (e) => {
+        joinButton.addEventListener('click', requestNickname);
+        sendButton.addEventListener('click', sendMessage);
+
+        nicknameInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') requestNickname();
+        });
+
+        messageInput.addEventListener('keydown', (e) => {
             if (e.key === 'Enter') sendMessage();
+        });
+
+        messageInput.addEventListener('input', () => {
+            if (messageInput.value.trim()) {
+                if (!isTyping) {
+                    isTyping = true;
+                    socket.emit('typing');
+                }
+                clearTimeout(typingTimeout);
+                typingTimeout = setTimeout(() => {
+                    isTyping = false;
+                    socket.emit('stopTyping');
+                }, 2000);
+            } else if (isTyping) {
+                clearTimeout(typingTimeout);
+                isTyping = false;
+                socket.emit('stopTyping');
+            }
+        });
+
+        window.addEventListener('load', () => {
+            nicknameInput.focus();
         });
     </script>
 </body>
