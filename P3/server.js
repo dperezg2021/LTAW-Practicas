@@ -3,149 +3,219 @@ const http = require('http');
 const { Server } = require('socket.io');
 
 const app = express();
-const PORT = 3000;
+const PORT = process.env.PORT || 3000;
 
-const nicknames = {}; // Almacena los nicknames por socket.id
-const typingUsers = new Set(); // Almacena los usuarios que están escribiendo
+const connectedUsers = new Map();
+const typingUsers = new Set();
 
-// CSP segura pero permisiva
+app.disable('x-powered-by');
+
 app.use((req, res, next) => {
     res.setHeader(
-        "Content-Security-Policy",
+        'Content-Security-Policy',
         "default-src 'self'; " +
-        "script-src 'self' 'unsafe-inline' https://cdn.socket.io; " +
+        "script-src 'self' 'unsafe-inline'; " +
         "style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com; " +
         "img-src 'self' data: blob:; " +
         "font-src 'self' https://cdnjs.cloudflare.com; " +
-        "connect-src 'self' ws://localhost:3000 wss://localhost:3000; " +
+        "connect-src 'self' ws: wss:; " +
         "frame-src 'none'; object-src 'none'"
     );
     next();
 });
 
 app.get('/favicon.ico', (req, res) => res.status(204).end());
+app.use(express.static('public'));
 
 const server = http.createServer(app);
 const io = new Server(server);
 
-let connectedUsers = 0;
+function getFormattedTime() {
+    return new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+}
 
-app.use(express.static('public'));
-
-// Emitir lista actual de nicknames a todos
-function emitUserList() {
-    const userList = Object.values(nicknames);
+function broadcastRoomState() {
+    const userList = Array.from(connectedUsers.values());
     io.emit('userList', userList);
+    io.emit('updateUsers', connectedUsers.size);
+}
+
+function isNicknameTaken(nickname) {
+    const normalized = nickname.toLowerCase();
+    for (const existing of connectedUsers.values()) {
+        if (existing.toLowerCase() === normalized) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function processCommand(rawCommand, nickname) {
+    const command = rawCommand.trim().toLowerCase();
+
+    switch (command) {
+        case '/help':
+            return {
+                isPublic: false,
+                text: 'Comandos disponibles: /help, /list, /hello, /date, /happy, /gato, /dado, /fiesta, /amor'
+            };
+        case '/list':
+            return {
+                isPublic: false,
+                text: `👥 Usuarios activos (${connectedUsers.size}): ${Array.from(connectedUsers.values()).join(', ')}`
+            };
+        case '/hello':
+            return {
+                isPublic: true,
+                text: `👋 ¡${nickname} saluda a todos!`
+            };
+        case '/date':
+            return {
+                isPublic: false,
+                text: `📅 Fecha actual: ${new Date().toLocaleString('es-ES')}`
+            };
+        case '/happy':
+            return {
+                isPublic: true,
+                text: `😊🎉 ¡${nickname} está muy feliz! ¡Vamos a celebrarlo! 🎊😄`
+            };
+        case '/gato': {
+            const cats = ['😺', '😸', '😹', '😻', '😼', '😽', '🙀', '😿', '😾'];
+            const randomCat = cats[Math.floor(Math.random() * cats.length)];
+            return {
+                isPublic: true,
+                text: `${randomCat} ${nickname} invocó un gato aleatorio: ${randomCat}`
+            };
+        }
+        case '/dado': {
+            const diceValue = Math.floor(Math.random() * 6) + 1;
+            const diceFaces = ['⚀', '⚁', '⚂', '⚃', '⚄', '⚅'];
+            return {
+                isPublic: true,
+                text: `🎲 ${nickname} tiró el dado y salió: ${diceValue} ${diceFaces[diceValue - 1]}`
+            };
+        }
+        case '/fiesta':
+            return {
+                isPublic: true,
+                text: `🎊🎉🎈 ¡${nickname} armó la FIESTA! 🎈🎉🎊\n¡Todos a bailar! 💃🕺\n┏(＾0＾)┛┗(＾0＾)┓`
+            };
+        case '/amor': {
+            const lovePercentage = Math.floor(Math.random() * 101);
+            return {
+                isPublic: true,
+                text: `💖 El nivel de amor de ${nickname} hoy es del ${lovePercentage}% ${lovePercentage > 50 ? '❤️' : '💔'}`
+            };
+        }
+        default:
+            return {
+                isPublic: false,
+                text: '❌ Comando no reconocido. Usa /help'
+            };
+    }
 }
 
 io.on('connection', (socket) => {
-    connectedUsers++;
-    io.emit('updateUsers', connectedUsers);
+    socket.emit('updateUsers', connectedUsers.size);
 
-    socket.on('setNickname', (nickname) => {
-        nicknames[socket.id] = nickname;
+    socket.on('setNickname', (rawNickname) => {
+        if (typeof rawNickname !== 'string') return;
+
+        const nickname = rawNickname.trim().slice(0, 20);
+
+        if (nickname.length < 2) {
+            socket.emit('nicknameError', 'El nickname debe tener al menos 2 caracteres.');
+            return;
+        }
+
+        if (isNicknameTaken(nickname)) {
+            socket.emit('nicknameError', 'Ese nickname ya está en uso. Elige otro.');
+            return;
+        }
+
+        connectedUsers.set(socket.id, nickname);
+        socket.emit('nicknameAccepted', nickname);
 
         socket.emit('message', {
             type: 'system',
-            text: `👋 Bienvenid@ ${nickname}!`
+            text: `👋 ¡Bienvenid@ ${nickname}!`,
+            timestamp: getFormattedTime()
         });
 
         socket.broadcast.emit('message', {
             type: 'system',
-            text: `🔔 ${nickname} se ha unido al chat`
+            text: `🔔 ${nickname} se ha unido al chat`,
+            timestamp: getFormattedTime()
         });
 
-        emitUserList();
-        io.emit('updateUsers', connectedUsers);
+        broadcastRoomState();
     });
 
     socket.on('typing', () => {
-        const nickname = nicknames[socket.id];
-        if (nickname && !typingUsers.has(nickname)) {
-            typingUsers.add(nickname);
+        const nickname = connectedUsers.get(socket.id);
+        if (nickname && !typingUsers.has(socket.id)) {
+            typingUsers.add(socket.id);
             socket.broadcast.emit('userTyping', nickname);
         }
     });
 
     socket.on('stopTyping', () => {
-        const nickname = nicknames[socket.id];
-        if (nickname && typingUsers.has(nickname)) {
-            typingUsers.delete(nickname);
-            socket.broadcast.emit('userStopTyping');
+        const nickname = connectedUsers.get(socket.id);
+        if (nickname && typingUsers.has(socket.id)) {
+            typingUsers.delete(socket.id);
+            socket.broadcast.emit('userStopTyping', nickname);
         }
     });
 
-    socket.on('chatMessage', (msg) => {
-        const nickname = nicknames[socket.id] || 'Anónimo';
+    socket.on('chatMessage', (rawMessage) => {
+        const nickname = connectedUsers.get(socket.id);
+        if (!nickname || typeof rawMessage !== 'string') return;
 
-        if (msg.startsWith('/')) {
-            let response = '';
-            switch (msg.trim().toLowerCase()) {
-                case '/help':
-                    response = 'Comandos disponibles: /help, /list, /hello, /date, /happy, /gato, /dado, /fiesta, /amor';
-                    break;
-                case '/list':
-                    response = `👥 Usuarios conectados: ${connectedUsers}`;
-                    break;
-                case '/hello':
-                    response = '👋 ¡Hola!';
-                    break;
-                case '/date':
-                    response = `📅 Fecha actual: ${new Date().toLocaleString()}`;
-                    break;
-                case '/happy':
-                    response = '😊🎉 ¡Estoy feliz! ¡Vamos a celebrarlo! 🎊😄';
-                    break;
-                case '/gato':
-                    const gatos = ['😺', '😸', '😹', '😻', '😼', '😽', '🙀', '😿', '😾'];
-                    const gatoRandom = gatos[Math.floor(Math.random() * gatos.length)];
-                    response = `${gatoRandom} ¡Miau! Aquí tienes un gato aleatorio: ${gatoRandom}`;
-                    break;
-                case '/dado':
-                    const dado = Math.floor(Math.random() * 6) + 1;
-                    response = `🎲 Tiraste el dado y salió: ${dado} ${'⚀⚁⚂⚃⚄⚅'.split('')[dado - 1]}`;
-                    break;
-                case '/fiesta':
-                    response = '🎊🎉🎈 ¡FIESTA! 🎈🎉🎊\n¡Todos a bailar! 💃🕺\n┏(＾0＾)┛┗(＾0＾)┓';
-                    break;
-                case '/amor':
-                    const porcentajeAmor = Math.floor(Math.random() * 101);
-                    response = `💖 El nivel de amor en este chat es del ${porcentajeAmor}% ${porcentajeAmor > 50 ? '❤️' : '💔'}`;
-                    break;
-                default:
-                    response = '❌ Comando no reconocido. Usa /help';
-            }
+        const message = rawMessage.trim().slice(0, 500);
+        if (!message) return;
 
-            socket.emit('message', {
+        if (message.startsWith('/')) {
+            const result = processCommand(message, nickname);
+            const payload = {
                 type: 'system',
-                text: response
-            });
-        } else {
-            io.emit('message', {
-                type: 'chat',
-                sender: nickname,
-                text: msg
-            });
+                text: result.text,
+                timestamp: getFormattedTime()
+            };
+
+            if (result.isPublic) {
+                io.emit('message', payload);
+            } else {
+                socket.emit('message', payload);
+            }
+            return;
         }
+
+        io.emit('message', {
+            type: 'chat',
+            sender: nickname,
+            text: message,
+            timestamp: getFormattedTime()
+        });
     });
 
     socket.on('disconnect', () => {
-        const nickname = nicknames[socket.id] || 'Un usuario';
-        delete nicknames[socket.id];
-        connectedUsers--;
+        const nickname = connectedUsers.get(socket.id);
+        if (!nickname) return;
 
-        if (typingUsers.has(nickname)) {
-            typingUsers.delete(nickname);
-            io.emit('userStopTyping');
+        connectedUsers.delete(socket.id);
+
+        if (typingUsers.has(socket.id)) {
+            typingUsers.delete(socket.id);
+            socket.broadcast.emit('userStopTyping', nickname);
         }
 
         io.emit('message', {
             type: 'system',
-            text: `🚪 ${nickname} ha salido del chat`
+            text: `🚪 ${nickname} ha salido del chat`,
+            timestamp: getFormattedTime()
         });
 
-        emitUserList();
-        io.emit('updateUsers', connectedUsers);
+        broadcastRoomState();
     });
 });
 
