@@ -1,86 +1,61 @@
-document.addEventListener("DOMContentLoaded", () => {
-    // Función para obtener la cookie
-    function getCookie(name) {
-        let cookies = document.cookie.split("; ");
-        for (let i = 0; i < cookies.length; i++) {
-            let [key, value] = cookies[i].split("=");
-            if (key === name) return value;
-        }
-        return null;
+document.addEventListener('DOMContentLoaded', () => {
+    const selectedProductsEl = document.getElementById('productos-seleccionados');
+    const orderForm = document.getElementById('pedido-form');
+    const successMsg = document.getElementById('mensaje-exito');
+
+    if (!StoreState.getUser()) {
+        window.location.href = 'login.html';
+        return;
     }
 
-    // Obtener la cookie del usuario
-    const usuarioData = getCookie("usuario");
+    const cart = StoreState.getCart();
 
-    // Obtener los elementos donde vamos a insertar los productos
-    const productosSeleccionados = document.getElementById('productos-seleccionados');
+    if (selectedProductsEl) {
+        if (cart.length === 0) {
+            selectedProductsEl.innerHTML = '<p>No has seleccionado ningún producto.</p>';
+        } else {
+            const itemsHtml = cart.map(item => `
+                <div class="resumen-item">
+                    <p><strong>Producto:</strong> ${item.nombre}</p>
+                    <p><strong>Precio:</strong> ${item.precio.toFixed(2)}€</p>
+                    <p><strong>Cantidad:</strong> ${item.cantidad}</p>
+                    <p><strong>Subtotal:</strong> ${(item.precio * item.cantidad).toFixed(2)}€</p>
+                    <hr>
+                </div>
+            `).join('');
 
-    let carrito = [];
-
-    if (!usuarioData || usuarioData.split("|").length < 2) {
-        productosSeleccionados.innerHTML = '<p>No has seleccionado ningún producto.</p>';
-    } else {
-        const productosStr = usuarioData.split("|")[1];
-        const productosArray = productosStr.split(",");
-        
-        carrito = productosArray.map(prod => {
-            const [nombre, precio, stock] = prod.split("|");
-            return {
-                nombre,
-                precio: parseFloat(precio),
-                cantidad: 1 // Asumimos cantidad 1 porque la cookie no guarda cantidades
-            };
-        });
-
-        productosSeleccionados.innerHTML = ''; // Limpiar mensaje de "cargando productos..."
-
-        carrito.forEach(producto => {
-            const productoHTML = `
-                <p><strong>Producto:</strong> ${producto.nombre}</p>
-                <p><strong>Precio:</strong> ${producto.precio.toFixed(2)}€</p>
-                <p><strong>Cantidad:</strong> ${producto.cantidad}</p>
-                <p><strong>Total:</strong> ${(producto.precio * producto.cantidad).toFixed(2)}€</p>
-                <hr>
-            `;
-            productosSeleccionados.innerHTML += productoHTML;
-        });
-
-        const total = carrito.reduce((acc, producto) => acc + (producto.precio * producto.cantidad), 0);
-        const totalHTML = `<p><strong>Total del pedido:</strong> ${total.toFixed(2)}€</p>`;
-        productosSeleccionados.innerHTML += totalHTML;
+            const total = cart.reduce((acc, item) => acc + item.precio * item.cantidad, 0);
+            selectedProductsEl.innerHTML = `${itemsHtml}<p><strong>Total del pedido:</strong> ${total.toFixed(2)}€</p>`;
+        }
     }
 
-    // Cuando el formulario se envía
-    const form = document.getElementById('pedido-form');
-    form.addEventListener('submit', function (e) {
-        e.preventDefault();
+    if (orderForm) {
+        orderForm.addEventListener('submit', (e) => {
+            e.preventDefault();
 
-        const nombre = document.getElementById('nombre').value;
-        const direccion = document.getElementById('direccion').value;
-        const tarjeta = document.getElementById('tarjeta').value;
+            if (StoreState.getCart().length === 0) {
+                alert('El carrito está vacío.');
+                return;
+            }
 
-        if (!nombre || !direccion || !tarjeta) {
-            alert('Por favor, complete todos los campos.');
-            return;
-        }
+            const nombre = document.getElementById('nombre').value.trim();
+            const direccion = document.getElementById('direccion').value.trim();
+            const tarjeta = document.getElementById('tarjeta').value.trim();
 
-        const pedido = {
-            nombre,
-            direccion,
-            tarjeta,
-            carrito
-        };
+            if (!nombre || !direccion || !tarjeta) {
+                alert('Por favor, complete todos los campos.');
+                return;
+            }
 
-        // Mostrar el mensaje de éxito
-        const mensajeExito = document.getElementById('mensaje-exito');
-        mensajeExito.style.display = 'block';
+            StoreState.clearCart();
 
-        // Eliminar la cookie del usuario (vaciar carrito)
-        document.cookie = "usuario=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/;";
+            if (successMsg) {
+                successMsg.style.display = 'block';
+            }
 
-        // Redirigir
-        setTimeout(function () {
-            window.location.href = 'index.html';
-        }, 3000);
-    });
+            setTimeout(() => {
+                window.location.href = 'index.html';
+            }, 3000);
+        });
+    }
 });
