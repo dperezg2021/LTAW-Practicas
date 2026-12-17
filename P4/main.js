@@ -1,12 +1,16 @@
-const { app, BrowserWindow, ipcMain } = require('electron');
+const { app, BrowserWindow } = require('electron');
 const path = require('path');
+const { startServer } = require('./server');
 
 let mainWindow = null;
+let serverInstance = null;
 
-function createWindow() {
+async function createWindow() {
+    serverInstance = await startServer(3000);
+
     mainWindow = new BrowserWindow({
-        width: 800,
-        height: 600,
+        width: 900,
+        height: 700,
         webPreferences: {
             preload: path.join(__dirname, 'preload.js'),
             nodeIntegration: false,
@@ -14,10 +18,10 @@ function createWindow() {
         }
     });
 
-    mainWindow.loadFile('index.html');
+    mainWindow.loadURL('http://localhost:3000');
 
-    mainWindow.once('ready-to-show', () => {
-        mainWindow.webContents.send('print', 'MENSAJE ENVIADO DESDE PROCESO MAIN');
+    mainWindow.on('closed', () => {
+        mainWindow = null;
     });
 }
 
@@ -32,11 +36,10 @@ app.whenReady().then(() => {
 });
 
 app.on('window-all-closed', () => {
+    if (serverInstance) {
+        serverInstance.close();
+    }
     if (process.platform !== 'darwin') {
         app.quit();
     }
-});
-
-ipcMain.handle('test', (_event, msg) => {
-    console.log('-> Message:', msg);
 });
