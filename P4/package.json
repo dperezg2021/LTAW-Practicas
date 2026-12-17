@@ -1,7 +1,7 @@
 {
     "name": "mi-electron-app",
-    "description": "Estas es mi primera aplicación de escritorio en Electron",
-    "version": "0.1.0",
+    "description": "Aplicación de escritorio en Electron con chat integrado",
+    "version": "0.2.0",
     "main": "main.js",
     "author": {
         "name": "Obijuan"
@@ -24,10 +24,11 @@
         }
     },
     "devDependencies": {
-        "electron": "^35.1.2"
-        
+        "electron": "^35.1.2",
+        "electron-builder": "^26.0.12"
     },
     "dependencies": {
-        "electron-builder": "^26.0.12"
+        "express": "^4.21.2",
+        "socket.io": "^4.8.1"
     }
 }
