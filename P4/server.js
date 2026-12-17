@@ -130,7 +130,18 @@ io.on('connection', (socket) => {
         broadcastUserState();
     });
 });
+function startServer(port = PORT) {
+    return new Promise((resolve) => {
+        server.listen(port, () => {
+            console.log(`Server listening on http://localhost:${port}`);
+            resolve(server);
+        });
+    });
+}
 
-server.listen(PORT, () => {
-    console.log(`Server listening on http://localhost:${PORT}`);
-});
+if (require.main === module) {
+    startServer();
+}
+
+module.exports = { startServer };
+
